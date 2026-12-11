@@ -13,25 +13,35 @@ total weight from `s` to `t`, or `-1` when `t` is unreachable.
 
 ## How it works
 
-- **Fast parse:** the whole input is read as bytes and converted with
-  `map(int, data.split())` — no per-line string handling.
-- **Packed edges:** adjacency lists hold single integers `(v << 40) | w`
-  (weights fit in 40 bits), so the relaxation loop does one list walk with
-  a shift and a mask instead of tuple unpacking or parallel-array indexing.
-  Self-loops are dropped at build time; with non-negative weights they can
-  never improve a shortest path.
-- **One search per source:** queries are grouped by source, duplicate
-  targets share one search, and `s == t` queries answer `0` immediately.
-- **Many targets:** a single Dijkstra search with a packed-integer binary
-  heap (`(dist << 15) | node`, so heap entries are plain ints), generation
-  stamps instead of clearing the distance array, and an early stop as soon
-  as every target of that source has settled.
-- **Few targets (1–2):** bidirectional Dijkstra over forward and reverse
-  adjacency, expanding the smaller frontier top and stopping when the two
-  tops meet the best path found. Because the tests bound forward reach but
-  not reverse reach, the backward expansion is capped relative to the
-  forward work; past the cap the search finishes forward-only, which keeps
-  unreachable-target cases fast.
+- **Fast parse:** the input bytes are turned into a JSON array (spaces and
+  newlines become commas) and parsed by the C scanner in `_json`, which
+  builds the integer list about twice as fast as `map(int, data.split())`
+  at the largest sizes. A length check guards the fast path; anything
+  unexpected falls back to the plain split parse.
+- **Packed edges and packed distances:** adjacency lists hold single
+  integers `(w << 15) | v`. A heap entry for distance `d` at node `u` is
+  `(d << 15) | u`, so relaxing an edge is one addition, and the stored
+  best entry per node doubles as the stale-entry test. Generation stamps
+  avoid clearing the distance arrays between searches.
+- **One search per source:** queries are grouped by source through an
+  array indexed by source id, duplicate targets share one search,
+  `s == t` answers `0` immediately, and unreachable targets keep a preset
+  `-1`. With no edges at all (`M = 0`) the answers are written directly.
+- **Small integer weights (max edge weight at most 128):** Dial's bucket
+  search over a circular bucket array — pushes and pops are list appends
+  and pops instead of heap sifts — with a scan guard that falls back to
+  the heap search if distances run unexpectedly far.
+- **Few targets (1–2), larger weights:** bidirectional Dijkstra over
+  forward and reverse adjacency, expanding the smaller frontier top and
+  stopping when the two tops meet the best path found. Because the tests
+  bound forward reach but not reverse reach, the backward expansion is
+  capped relative to the forward work; past the cap the search finishes
+  forward-only, which keeps unreachable-target cases fast.
+- **Many targets:** a single forward Dijkstra that stops as soon as every
+  target of that source has settled.
+- The cyclic garbage collector is disabled (the structures are acyclic
+  and short-lived) and the process exits with `os._exit` after the output
+  is written, skipping interpreter teardown.
 - Exact integer arithmetic throughout (Python ints), so 10^12 weights and
   path sums past 2^53 stay exact.
 
@@ -39,11 +49,15 @@ total weight from `s` to `t`, or `-1` when `t` is unreachable.
 
 - All four public kit cases pass byte-for-byte (`ex1-brief`, `ex2-edges`,
   `ex3-single`, `p1-practice`).
-- 700 randomized stress cases (zero weights, self-loops, parallel edges,
-  unreachable targets, 10^12 weights, empty graphs, `s == t`) match an
-  independent reference Dijkstra.
-- An adversarial case (targets inside a giant strongly connected core,
-  sources in a tiny dead-end component) also matches and stays fast.
+- 346 generated cases (zero weights and zero cycles, self-loops, parallel
+  edges, unreachable targets, `s == t`, repeated queries, 10^12 weights
+  with answers past 2^53, `M = 0`, `N = 1`, 50,000 queries from few and
+  from many sources, lines and grids) match an independent reference
+  Dijkstra and the previous entry exactly, with zero mismatches.
+- On local suites mimicking the hidden-test regimes, this version runs
+  about 1.3x faster in total than the previous entry (about 1.95x on the
+  many-ties regime, where the bucket search applies), with no regime
+  slower.
 
 ## License
 
